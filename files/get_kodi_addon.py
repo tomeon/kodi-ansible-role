@@ -646,6 +646,29 @@ class Repository(PackageMixin, DocumentMixin, SpecifierMixin):
         yield datadir.geturl()
 
 
+
+def database_shape(connection):
+    """Tables (with columns) and indexes of a database, independent of how
+    their SQL is spelled."""
+    shape = {}
+    rows = connection.execute(
+        "SELECT type, name, tbl_name FROM sqlite_master "
+        "WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    for kind, name, table in rows:
+        if kind == "table":
+            columns = connection.execute("PRAGMA table_info({0})".format(name))
+            shape[name] = ("table", [tuple(row[1:]) for row in columns])
+        else:
+            unique = connection.execute(
+                'SELECT "unique" FROM pragma_index_list(?) WHERE name = ?',
+                (table, name),
+            ).fetchone()[0]
+            columns = connection.execute("PRAGMA index_info({0})".format(name))
+            shape[name] = ("index", table, unique, [row[2] for row in columns])
+    return shape
+
+
 class Database:
     def __init__(self, path):
         self.path = path
@@ -726,6 +749,54 @@ class Database:
         COMMIT;
     """
 
+    # Built-in schemas, by add-on database schema version.  They are a
+    # backstop: normally Kodi creates the database itself (see
+    # `kodi_addon_db.py`) and these are not used.  CI checks the newest one
+    # against the database a packaged Kodi creates (`check-database`).
+    SCHEMAS = {27: SCHEMA_27, 33: SCHEMA_33}
+
+    @classmethod
+    def builtin_schema(cls, database_version):
+        """The built-in schema for `database_version`, or the closest older one."""
+        older = [n for n in cls.SCHEMAS if n <= int(database_version)]
+        return cls.SCHEMAS[max(older) if older else min(cls.SCHEMAS)]
+
+    def check_against_builtin(self, expected_version=None):
+        """Compare this database, as Kodi created it, with the built-in schema.
+
+        Returns a list of problems; empty if they match.
+        """
+        try:
+            version = self.connection.execute("SELECT idVersion FROM version").fetchone()
+        except sqlite3.Error as e:
+            return ["cannot read the schema version: {0}".format(e)]
+        if not version:
+            return ["the database records no schema version"]
+        version = version[0]
+
+        problems = []
+        if expected_version != version:
+            problems.append(
+                "Kodi uses schema {0}, but `Manager.DATABASE_VERSION_MAP` says {1}".format(
+                    version, expected_version
+                )
+            )
+        if version not in self.SCHEMAS:
+            problems.append("`Database.SCHEMAS` has no schema {0}".format(version))
+            return problems
+
+        builtin = sqlite3.connect(":memory:")
+        builtin.executescript(self.SCHEMAS[version])
+        theirs, ours = database_shape(self.connection), database_shape(builtin)
+        for name in sorted(set(theirs) | set(ours)):
+            if theirs.get(name) != ours.get(name):
+                problems.append(
+                    "{0}: Kodi has {1}; built-in schema {2} has {3}".format(
+                        name, theirs.get(name), version, ours.get(name)
+                    )
+                )
+        return problems
+
     def has_version(self):
         res = self.cursor.execute(
             """
@@ -742,10 +813,7 @@ class Database:
         # A database that already records a schema version belongs to Kodi;
         # adding tables to it could break Kodi's own migrations.
         if not self.has_version():
-            if int(database_version) >= 33:
-                self.cursor.executescript(self.SCHEMA_33)
-            else:
-                self.cursor.executescript(self.SCHEMA_27)
+            self.cursor.executescript(self.builtin_schema(database_version))
 
         try:
             self.cursor.execute("BEGIN TRANSACTION")
@@ -808,6 +876,19 @@ class Database:
 class Manager(FilesystemMixin, KodiConfigMixin):
     KODI_CORE_ADDONS = set(("xbmc.addon", "xbmc.python"))
 
+    # Kodi major version -> add-on database schema version.  A backstop, like
+    # `Database.SCHEMAS`: normally Kodi reports the version (see
+    # `kodi_addon_db.py`).  CI checks it with `check-database`.
+    DATABASE_VERSION_MAP = {
+        16: 20,
+        17: 27,
+        18: 27,
+        19: 33,
+        20: 33,
+        21: 33,
+        22: 33,
+    }
+
     def __init__(
         self,
         repositories=[],
@@ -820,10 +901,11 @@ class Manager(FilesystemMixin, KodiConfigMixin):
         self.repositories = repositories
         self.enabled_repositories = enabled_repositories
         self.addons = addons
-        # As reported by Kodi itself (see `kodi_addon_db.py`); overrides the
-        # built-in Kodi version -> schema map below.
+        # As reported by Kodi itself (see `kodi_addon_db.py`); overrides
+        # `DATABASE_VERSION_MAP`.
         if database_version is not None:
             self._database_version = int(database_version)
+            self.warn_if_builtin_schemas_are_stale()
 
     @property
     def addons(self):
@@ -919,27 +1001,36 @@ class Manager(FilesystemMixin, KodiConfigMixin):
             "userdata/Database/Addons{0}.db".format(self.database_version),
         )
 
+    def warn_if_builtin_schemas_are_stale(self):
+        """Warn when Kodi's schema version disagrees with the built-in backstop."""
+        if self.kodi_version is None:
+            return
+        major = self.kodi_version.major
+        known = self.DATABASE_VERSION_MAP.get(major)
+        if known != self._database_version:
+            logging.warning(
+                "Kodi {0} uses add-on database schema {1}, but this script's "
+                "built-in map says {2}; please update "
+                "`Manager.DATABASE_VERSION_MAP`".format(
+                    major, self._database_version, known
+                )
+            )
+        if self._database_version not in Database.SCHEMAS:
+            logging.warning(
+                "This script has no built-in add-on database schema {0}; please "
+                "update `Database.SCHEMAS`".format(self._database_version)
+            )
+
     @property
     def database_version(self):
         try:
             return self._database_version
         except AttributeError:
-            database_version_map = {
-                16: "20",
-                17: "27",
-                18: "27",
-                19: "33",
-                20: "33",
-                21: "33",
-                22: "33",
-            }
+            major = self.kodi_version.major
+            if major not in self.DATABASE_VERSION_MAP:
+                raise Exception("unsupported Kodi version: {0}".format(major))
 
-            if self.kodi_version.major not in database_version_map:
-                raise Exception(
-                    "unsupported Kodi version: {0}".format(self.kodi_version.major)
-                )
-
-            self._database_version = database_version_map[self.kodi_version.major]
+            self._database_version = self.DATABASE_VERSION_MAP[major]
 
             return self._database_version
 
@@ -1235,6 +1326,14 @@ class CLI:
         )
         clean.set_defaults(func=self.clean)
 
+        check = subparsers.add_parser(
+            "check-database",
+            help="Compare an add-on database created by Kodi with this script's "
+            "built-in schemas and Kodi version -> schema map",
+        )
+        check.add_argument("database", help="The Addons<N>.db file Kodi created")
+        check.set_defaults(func=self.check_database)
+
         self.parser.set_defaults(func=self.install)
 
     def manager_from(self, args):
@@ -1251,6 +1350,21 @@ class CLI:
     def clean(self, args):
         manager = self.manager_from(args)
         manager.clean()
+
+    def check_database(self, args):
+        path = os.path.expanduser(args.database)
+        if not os.path.isfile(path):
+            sys.exit("no such database: {0}".format(path))
+        major = extract_kodi_version(args.kodi_version).major
+        problems = Database(path).check_against_builtin(
+            Manager.DATABASE_VERSION_MAP.get(major)
+        )
+        if problems:
+            sys.exit(
+                "Built-in add-on database schemas are out of date for Kodi {0} "
+                "({1}):\n  {2}".format(major, path, "\n  ".join(problems))
+            )
+        print("Built-in add-on database schemas match Kodi {0} ({1})".format(major, path))
 
 
 if __name__ == "__main__":

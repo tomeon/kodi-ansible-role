@@ -195,3 +195,29 @@ This will run the `native` job from [`.github/workflows/ci.yml`][].
 > images in [`.github/workflows/ci.yml`][], and, if necessary, update
 > [`tests/test.yml`][] to install Ansible's dependencies on containers using
 > this image.  Additionally, please add the new image to the list above.
+
+## Built-in add-on database schemas
+
+Before installing add-ons, the role starts Kodi briefly so that Kodi itself
+creates (or migrates) its add-on database and reports the schema version it
+uses (see [`files/kodi_addon_db.py`](/files/kodi_addon_db.py)).
+[`files/get_kodi_addon.py`](/files/get_kodi_addon.py) also keeps a backstop
+for when that is turned off or fails: `Manager.DATABASE_VERSION_MAP` (Kodi
+major version → schema version) and `Database.SCHEMAS` (the SQL for each
+schema version).
+
+The test playbook checks that backstop against the database Kodi created, in
+every distribution of the [GitHub Actions suite](#github-actions-suite):
+
+```console
+$ files/get_kodi_addon.py --kodi-version 21.3 check-database ~kodi/.kodi/userdata/Database/Addons33.db
+```
+
+When a Kodi release changes its add-on database, this check fails and says
+what differs.  To update the backstop, add the new major version to
+`Manager.DATABASE_VERSION_MAP`, and if the schema version changed, add its SQL
+to `Database.SCHEMAS`.  Kodi's own SQL can be read from a database it created:
+
+```console
+$ sqlite3 ~kodi/.kodi/userdata/Database/Addons33.db .schema
+```

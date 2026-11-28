@@ -21,6 +21,9 @@ This file lists all notable changes to this project.
   briefly so that Kodi itself creates its add-on database, or migrates an
   older one, and reports its schema version (`files/kodi_addon_db.py`).
   `kodi_addon_db_timeout` bounds each run.
+- `get_kodi_addon.py check-database`, which compares an add-on database
+  created by Kodi with the script's built-in schemas and Kodi version → schema
+  map.  The test playbook runs it after applying the role.
 
 ### Changed
 
@@ -29,6 +32,9 @@ This file lists all notable changes to this project.
   stops as soon as the database is ready.  `kodi_attempt_start` is deprecated
   (it only supplies the default for `kodi_attempt_stop`), and
   `kodi_start_seconds` is no longer used.
+- `get_kodi_addon.py` uses the schema version Kodi reports
+  (`--database-version`), keeping its built-in schemas and map as a backstop;
+  it warns when they disagree with Kodi.
 
 - Update the test suite (GitHub Actions matrix and Vagrant environment) to
   cover currently-supported releases: Alpine Linux 3.22–3.24; Debian 12, 13,
