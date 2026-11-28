@@ -813,12 +813,17 @@ class Manager(FilesystemMixin, KodiConfigMixin):
         repositories=[],
         enabled_repositories=[],
         addons=[],
+        database_version=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self.repositories = repositories
         self.enabled_repositories = enabled_repositories
         self.addons = addons
+        # As reported by Kodi itself (see `kodi_addon_db.py`); overrides the
+        # built-in Kodi version -> schema map below.
+        if database_version is not None:
+            self._database_version = int(database_version)
 
     @property
     def addons(self):
@@ -1176,6 +1181,12 @@ class CLI:
             "--kodi-version",
             help="The version of the targeted Kodi instance",
             required=True,
+        )
+        self.parser.add_argument(
+            "--database-version",
+            type=int,
+            help="The add-on database schema version Kodi uses, as reported by "
+            "`kodi_addon_db.py` (default: look it up from --kodi-version)",
         )
         self.parser.add_argument(
             "-H",

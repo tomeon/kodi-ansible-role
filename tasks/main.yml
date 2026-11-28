@@ -338,9 +338,39 @@
   tags:
   - get_addons
 
+# Let Kodi itself create its add-on database (or migrate an older one), and
+# learn which schema version it uses, before `get_kodi_addon.py` writes to it.
+# See `files/kodi_addon_db.py`.
+- name: Let Kodi set up its add-on database
+  script:
+    cmd: >-
+      kodi_addon_db.py
+      --kodi {{ (kodi_executable ~ ' --standalone') | quote }}
+      --data-dir {{ kodi_data_dir | quote }}
+      --timeout {{ kodi_addon_db_timeout | int }}
+    executable: "{{ ansible_facts.python.executable }}"
+  become_user: "{{ kodi_user }}"
+  become: True
+  register: kodi_addon_db_result
+  changed_when: "(kodi_addon_db_result.stdout | default('{}', true) | from_json).created | default(false)"
+  when: "kodi_addon_db_setup | bool"
+  tags:
+  - get_addons
+
+- name: Record Kodi's add-on database schema version
+  set_fact:
+    kodi_addon_db_schema: "{{ (kodi_addon_db_result.stdout | from_json).schema }}"
+  when: "kodi_addon_db_result is not skipped"
+  tags:
+  - get_addons
+
 - name: Get Kodi addons
   script:
-    cmd: "get_kodi_addon.py --kodi-version {{ kodi_version | quote }} install {{ kodi_addons | map('quote') | join(' ') }}"
+    cmd: >-
+      get_kodi_addon.py
+      --kodi-version {{ kodi_version | quote }}
+      {{ ('--database-version ' ~ (kodi_addon_db_schema | int)) if kodi_addon_db_schema is defined else '' }}
+      install {{ kodi_addons | map('quote') | join(' ') }}
     # Use a known python interpreter rather than relying on (say) `/usr/bin/env python`.
     executable: "{{ ansible_facts.python.executable }}"
   become_user: "{{ kodi_user }}"

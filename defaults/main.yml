@@ -57,3 +57,12 @@ kodi_attempt_stop: "{{ kodi_attempt_start }}"
 # Number of seconds to wait before attempting to stop an active Kodi process
 # when `kodi_attempt_stop` is enabled.
 kodi_stop_seconds: 30
+
+# Whether to start Kodi briefly before installing add-ons, so that Kodi itself
+# creates its add-on database (or migrates an older one) and reports which
+# schema version it uses.  When disabled, `get_kodi_addon.py` falls back to its
+# built-in Kodi version -> schema map and creates the database itself.
+kodi_addon_db_setup: True
+
+# Maximum number of seconds each of those Kodi runs may take.
+kodi_addon_db_timeout: 120
