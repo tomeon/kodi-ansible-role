@@ -17,8 +17,18 @@ This file lists all notable changes to this project.
 - Add the new `kodi_service` variable for managing the Kodi service,
   emphasizing that this role supports both system and non-systemd service
   managers (#8).
+- `kodi_addon_db_setup` (default: on): before installing add-ons, start Kodi
+  briefly so that Kodi itself creates its add-on database, or migrates an
+  older one, and reports its schema version (`files/kodi_addon_db.py`).
+  `kodi_addon_db_timeout` bounds each run.
 
 ### Changed
+
+- The role no longer starts Kodi and waits `kodi_start_seconds` so that Kodi
+  can set up its add-on database; `kodi_addon_db_setup` does this instead, and
+  stops as soon as the database is ready.  `kodi_attempt_start` is deprecated
+  (it only supplies the default for `kodi_attempt_stop`), and
+  `kodi_start_seconds` is no longer used.
 
 - Update the test suite (GitHub Actions matrix and Vagrant environment) to
   cover currently-supported releases: Alpine Linux 3.22–3.24; Debian 12, 13,
@@ -36,6 +46,10 @@ This file lists all notable changes to this project.
 
 ### Fixed
 
+- With `kodi_attempt_stop` disabled (the default) and Kodi not running, the role
+  no longer stops with "Stop Kodi prior to executing this playbook".  Skipped
+  stop-checking tasks were overwriting the result of the first "is Kodi
+  running?" check.
 - Use `root` as `kodi_user` on LibreELEC (#8).
 - Use the `wait_for` module instead of the `pause` module; now it should be
   possible to apply this role under the `free` strategy (#8).

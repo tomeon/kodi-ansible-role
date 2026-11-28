@@ -43,16 +43,10 @@ kodi_send_executable: kodi-send
 kodi_send_host: localhost
 kodi_send_port: 9777
 
-# Whether to attempt to start the Kodi service/process if it hasn't started
-# already
-kodi_attempt_start: False
-
-# Number of seconds to wait before attempting to stop the Kodi process started
-# when `kodi_attempt_start` is enabled
-kodi_start_seconds: 10
-
-# Whether to attempt to stop the Kodi service/process if it is running.
-kodi_attempt_stop: "{{ kodi_attempt_start }}"
+# Whether to attempt to stop the Kodi process if it is running.  If this is
+# false and Kodi is running, the role stops with an error.  (Follows the
+# deprecated `kodi_attempt_start`, if that is set.)
+kodi_attempt_stop: "{{ kodi_attempt_start | default(False) }}"
 
 # Number of seconds to wait before attempting to stop an active Kodi process
 # when `kodi_attempt_stop` is enabled.

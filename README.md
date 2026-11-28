@@ -119,10 +119,12 @@ Role Variables
 - `kodi_send_executable`: the name or path of the `kodi-send` executable.  This role uses `kodi-send` for attempting to stop the Kodi daemon, and for triggering a Kodi refresh after updating Kodi repositories and addons.  Default: `kodi-send`.
 - `kodi_send_host`: the host `kodi-send` should use for communicating with Kodi.  Default: `localhost`.
 - `kodi_send_port`: the port `kodi-send` should use for communicating with Kodi.  Default: `9777`.
-- `kodi_attempt_start`: whether to attempt to start Kodi (via `kodi_systemd_service`, if defined, or via `kodi_executable` if not) when it is not already running.  If this is `False` and this is a fresh Kodi installation (e.g. Kodi has never run on the target system), plugin installation may fail, as Kodi will not yet have performed required addon and repository initialization.  Default: `False`.
-- `kodi_start_seconds`: number of seconds to wait before attempting to stop the Kodi process started when `kodi_attempt_start` is enabled.  Default: `10`.
-- `kodi_attempt_stop`: whether to attempt to stop the Kodi if it is running.  If this is false, and Kodi is running, then this role will exit with an error. Only applies when `kodi_systemd_service` is not defined.  Default: the value of `kodi_attempt_start`.
+- `kodi_attempt_stop`: whether to attempt to stop Kodi if it is running.  If this is false, and Kodi is running, then this role will exit with an error.  Only applies when `kodi_service` is not defined; a Kodi service is always stopped.  Default: `False` (or the value of the deprecated `kodi_attempt_start`, if that is set).
 - `kodi_stop_seconds`: number of seconds to wait before attempting to stop an active Kodi process when `kodi_attempt_stop` is enabled.  Default: `30`.
+- `kodi_addon_db_setup`: whether to start Kodi briefly, before installing add-ons, so that Kodi itself creates its add-on database (or migrates an older one) and reports which schema version it uses.  Kodi runs once on an empty temporary data directory, to learn the schema version, and once on `kodi_data_dir` if that has no add-on database for this version yet; it is stopped as soon as the database is ready.  When disabled, add-on installation falls back to a built-in Kodi version → schema map and creates the database itself.  Default: `True`.
+- `kodi_addon_db_timeout`: the maximum number of seconds each of those Kodi runs may take.  Default: `120`.
+- `kodi_attempt_start`: deprecated.  It no longer starts Kodi (`kodi_addon_db_setup` takes care of that); it only serves as the default for `kodi_attempt_stop`.
+- `kodi_start_seconds`: no longer used.
 - `kodi_version`: the version of Kodi in use.  Default: determined by running `kodi_query_version_cmd`.
 
 Role Facts
