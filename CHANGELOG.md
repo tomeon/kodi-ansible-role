@@ -31,8 +31,10 @@ This file lists all notable changes to this project.
   `kodi_addon_db_timeout` bounds each run; `kodi_start_seconds` is no longer
   used.
 - Kodi is now checked for, and stopped (or the play stopped), under the
-  `get_addons` tag as well as `configure`, so that add-ons are never installed
-  alongside a running Kodi.
+  `get_addons` tag as well as `configure`, whichever of them is selected or
+  skipped, so that add-ons are never installed alongside a running Kodi
+  (`tasks/stop_kodi.yml`).  A Kodi service stopped this way is started again
+  at the end of the play under either tag.
 - `get_kodi_addon.py` uses the schema version Kodi reports
   (`--database-version`), keeping its built-in schemas and map as a backstop;
   it warns when they disagree with Kodi.

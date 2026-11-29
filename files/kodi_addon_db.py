@@ -7,18 +7,23 @@
 2. Start Kodi with the real data directory and wait until it has created,
    or migrated an older database into, `Addons<N>.db`.
 
-Kodi is stopped as soon as the database is ready.  A database is ready once
-its `version` table holds N: Kodi creates the tables and that row in one
-transaction, and a migrated copy keeps its old version until migration
-commits.
+Kodi is stopped (with everything it started) as soon as the database is
+ready.  A database is ready once its `version` table holds N, and its
+`installed` table lists Kodi's core add-ons, which `get_kodi_addon.py` needs.
+Kodi creates the tables and the `version` row in one transaction, and a
+migrated copy keeps its old version until migration commits.  Step 2 is
+skipped when the real database is already ready.
 
-Prints JSON: {"schema": N, "database": "<path>", "created": true|false}.
+Prints JSON: {"schema": N, "database": "<path>", "created": true|false};
+"created" is true when step 2 ran, i.e. Kodi created, migrated or completed
+the database.
 """
 
 import argparse
 import glob
 import json
 import os
+import pathlib
 import re
 import shlex
 import signal
@@ -29,17 +34,42 @@ import tempfile
 import time
 
 
-def db_version(path):
-    """The schema version recorded in `path`, or None if not (yet) recorded."""
+# The core add-ons `get_kodi_addon.py` requires to be registered
+# (`Manager.KODI_CORE_ADDONS`).
+CORE_ADDONS = ("xbmc.addon", "xbmc.python")
+
+
+def query(path, sql, params=()):
+    """Run a read-only query on the database at `path`; None if that fails."""
+    uri = pathlib.Path(path).as_uri() + "?mode=ro"
     try:
-        db = sqlite3.connect("file:{0}?mode=ro".format(path), uri=True, timeout=1)
+        db = sqlite3.connect(uri, uri=True, timeout=1)
         try:
-            row = db.execute("SELECT idVersion FROM version").fetchone()
+            return db.execute(sql, params).fetchall()
         finally:
             db.close()
     except sqlite3.Error:
         return None
-    return row and row[0]
+
+
+def db_version(path):
+    """The schema version recorded in `path`, or None if not (yet) recorded."""
+    rows = query(path, "SELECT idVersion FROM version")
+    return rows[0][0] if rows else None
+
+
+def ready_for_install(path, schema):
+    """Whether Kodi has fully set up `path` for `get_kodi_addon.py`."""
+    if db_version(path) != schema:
+        return False
+    rows = query(
+        path,
+        "SELECT COUNT(DISTINCT addonID) FROM installed WHERE addonID IN ({0})".format(
+            ", ".join("?" * len(CORE_ADDONS))
+        ),
+        CORE_ADDONS,
+    )
+    return bool(rows) and rows[0][0] == len(CORE_ADDONS)
 
 
 def run_kodi_until(command, data_dir, ready, timeout):
@@ -88,18 +118,52 @@ def run_kodi_until(command, data_dir, ready, timeout):
         )
 
 
+def group_alive(pgid):
+    """Whether any process other than a zombie is left in process group `pgid`."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    if not os.path.isdir("/proc"):
+        return True
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open("/proc/{0}/stat".format(entry)) as f:
+                stat = f.read()
+        except OSError:
+            continue
+        # Fields after the command name, which is in parentheses and may
+        # itself contain spaces or parentheses: state, ppid, pgrp, ...
+        fields = stat[stat.rindex(")") + 2 :].split()
+        if int(fields[2]) == pgid and fields[0] != "Z":
+            return True
+    return False
+
+
 def stop(process, grace=10):
-    """Stop Kodi and anything it started (e.g. a wrapper script's children)."""
+    """Stop Kodi and everything it started, and wait until all have exited.
+
+    Kodi's launcher script runs `kodi.bin` in the background and can exit
+    before it does, so wait for the whole process group, not just the
+    launcher.
+    """
+    pgid = process.pid
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
-            os.killpg(process.pid, sig)
+            os.killpg(pgid, sig)
         except ProcessLookupError:
-            return
-        try:
-            process.wait(grace)
-            return
-        except subprocess.TimeoutExpired:
-            pass
+            break
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            process.poll()  # reap the launcher once it has exited
+            if not group_alive(pgid):
+                return
+            time.sleep(0.1)
+    process.poll()
+    if group_alive(pgid):
+        sys.exit("Kodi (process group {0}) did not exit after SIGKILL".format(pgid))
 
 
 def database_dir(data_dir):
@@ -133,12 +197,12 @@ def main():
     schema = detect_schema(command, args.timeout)
     path = os.path.join(database_dir(data_dir), "Addons{0}.db".format(schema))
 
-    created = db_version(path) != schema
+    created = not ready_for_install(path, schema)
     if created:
         run_kodi_until(
             command,
             data_dir,
-            lambda: True if db_version(path) == schema else None,
+            lambda: True if ready_for_install(path, schema) else None,
             args.timeout,
         )
 

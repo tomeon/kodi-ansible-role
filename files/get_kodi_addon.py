@@ -649,23 +649,30 @@ class Repository(PackageMixin, DocumentMixin, SpecifierMixin):
 
 def database_shape(connection):
     """Tables (with columns) and indexes of a database, independent of how
-    their SQL is spelled."""
+    their SQL is spelled.  Indexes include those SQLite creates for UNIQUE
+    and PRIMARY KEY constraints."""
     shape = {}
-    rows = connection.execute(
-        "SELECT type, name, tbl_name FROM sqlite_master "
-        "WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"
+    tables = connection.execute(
+        "SELECT name FROM sqlite_master "
+        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
     ).fetchall()
-    for kind, name, table in rows:
-        if kind == "table":
-            columns = connection.execute("PRAGMA table_info({0})".format(name))
-            shape[name] = ("table", [tuple(row[1:]) for row in columns])
-        else:
-            unique = connection.execute(
-                'SELECT "unique" FROM pragma_index_list(?) WHERE name = ?',
-                (table, name),
-            ).fetchone()[0]
+    for (table,) in tables:
+        columns = connection.execute("PRAGMA table_info({0})".format(table))
+        shape[table] = ("table", [tuple(row[1:]) for row in columns])
+        indexes = connection.execute(
+            'SELECT name, "unique", origin, partial FROM pragma_index_list(?)',
+            (table,),
+        ).fetchall()
+        for name, unique, origin, partial in indexes:
             columns = connection.execute("PRAGMA index_info({0})".format(name))
-            shape[name] = ("index", table, unique, [row[2] for row in columns])
+            shape[name] = (
+                "index",
+                table,
+                unique,
+                origin,
+                partial,
+                [row[2] for row in columns],
+            )
     return shape
 
 
