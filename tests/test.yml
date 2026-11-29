@@ -111,3 +111,17 @@
             key: 'settings/setting[@id="subtitles.languages"]'
             value: 'English'
             type: string
+  post_tasks:
+    # `get_kodi_addon.py` keeps built-in add-on database schemas, and a Kodi
+    # version -> schema map, as a backstop for when Kodi cannot create the
+    # database itself.  Check them against the database Kodi just created, so
+    # that this job fails when a new Kodi release changes the schema.
+    - name: "test | check get_kodi_addon.py's built-in schemas against Kodi's database"
+      script:
+        cmd: >-
+          {{ playbook_dir | dirname }}/files/get_kodi_addon.py
+          --kodi-version {{ kodi_version | quote }}
+          check-database {{ (kodi_addon_db_result.stdout | from_json).database | quote }}
+        executable: "{{ ansible_facts.python.executable }}"
+      changed_when: False
+      when: "kodi_addon_db_result is defined and kodi_addon_db_result is not skipped"

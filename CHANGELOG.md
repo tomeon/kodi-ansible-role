@@ -17,8 +17,27 @@ This file lists all notable changes to this project.
 - Add the new `kodi_service` variable for managing the Kodi service,
   emphasizing that this role supports both system and non-systemd service
   managers (#8).
+- `get_kodi_addon.py check-database`, which compares an add-on database
+  created by Kodi with the script's built-in schemas and Kodi version → schema
+  map.  The test playbook runs it after applying the role.
 
 ### Changed
+
+- `kodi_attempt_start` no longer starts Kodi and waits `kodi_start_seconds` for
+  it to set up its add-on database.  It now runs Kodi briefly, first on an empty
+  temporary data directory and then on `kodi_data_dir`, so that Kodi itself
+  creates (or migrates) its add-on database and reports the schema version;
+  Kodi is stopped as soon as the database is ready (`files/kodi_addon_db.py`).
+  `kodi_addon_db_timeout` bounds each run; `kodi_start_seconds` is no longer
+  used.
+- Kodi is now checked for, and stopped (or the play stopped), under the
+  `get_addons` tag as well as `configure`, whichever of them is selected or
+  skipped, so that add-ons are never installed alongside a running Kodi
+  (`tasks/stop_kodi.yml`).  A Kodi service stopped this way is started again
+  at the end of the play under either tag.
+- `get_kodi_addon.py` uses the schema version Kodi reports
+  (`--database-version`), keeping its built-in schemas and map as a backstop;
+  it warns when they disagree with Kodi.
 
 - Update the test suite (GitHub Actions matrix and Vagrant environment) to
   cover currently-supported releases: Alpine Linux 3.22–3.24; Debian 12, 13,
@@ -36,6 +55,10 @@ This file lists all notable changes to this project.
 
 ### Fixed
 
+- With `kodi_attempt_stop` disabled (the default) and Kodi not running, the role
+  no longer stops with "Stop Kodi prior to executing this playbook".  Skipped
+  stop-checking tasks were overwriting the result of the first "is Kodi
+  running?" check.
 - Use `root` as `kodi_user` on LibreELEC (#8).
 - Use the `wait_for` module instead of the `pause` module; now it should be
   possible to apply this role under the `free` strategy (#8).

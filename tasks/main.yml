@@ -138,160 +138,19 @@
       kodi_service: "{{ kodi_systemd_service }}"
       kodi_service_enabled: "{{ kodi_systemd_service_enabled }}"
 
-# changing Kodi configuration while Kodi is running is
-# not supported so let's make sure it's stopped before we
-# continue
-- when: "kodi_service_enabled | bool"
-  block:
-  # Ensure the service is started so that Kodi populates the addon database and
-  # performs other setup that may be required by addon installation and
-  # configuration tasks.
-  - when: "kodi_attempt_start | bool"
-    block:
-    - name: Start Kodi via service
-      service:
-        name: "{{ kodi_service | default(omit) }}"
-        state: started
-      register: kodi_start
-      ignore_errors: True
-      tags:
-      - configure
-      - get_addons
+# Make sure Kodi is stopped before changing its configuration or add-ons.
+# Imported once per tag, so that skipping one of them (e.g. `--skip-tags
+# configure`) does not skip the stop that the other needs; `kodi_stop_done`
+# keeps it from running twice when both are selected.
+- import_tasks: stop_kodi.yml
+  when: "kodi_stop_done is not defined"
+  tags:
+  - configure
 
-    - name: Let Kodi run for a bit
-      wait_for:
-        timeout: "{{ kodi_start_seconds | default(10) | int }}"
-      when: 'kodi_start is changed'
-      tags:
-      - configure
-      - get_addons
-
-  - name: Stop Kodi via service
-    service:
-      name: "{{ kodi_service | default(omit) }}"
-      state: stopped
-    tags:
-    - configure
-
-- when: "not (kodi_service_enabled | bool)"
-  block:
-  - name: Ensure that Kodi process-checking variables are defined
-    assert:
-      that:
-      - "kodi_check_process_cmd is defined"
-      - "kodi_check_process_executable is defined"
-      msg: "Please define the variables 'kodi_check_process_cmd' and 'kodi_check_process_executable'."
-    tags:
-    - configure
-
-  - name: Check if Kodi is running
-    shell:
-      cmd: "{{ kodi_check_process_cmd | mandatory }}"
-      executable: "{{ kodi_check_process_executable | mandatory }}"
-    register: kodi_running
-    ignore_errors: True
-    tags:
-    - configure
-    check_mode: no
-
-  - when: "(kodi_attempt_start | bool) and ((kodi_running.rc | default(0)) != 0)"
-    block:
-    # Needed in order to initialize addons that depend on "core" addons.
-    - name: Attempt to start Kodi
-      script:
-        cmd: "start_kodi.sh"
-        executable: "{{ kodi_check_process_executable | mandatory }}"
-      environment:
-        KODI_EXECUTABLE: "{{ kodi_executable }}"
-      register: kodi_start
-      become_user: "{{ kodi_user }}"
-      become: True
-      timeout: "{{ kodi_start_seconds | default(10) | int }}"
-      ignore_errors: True
-      tags:
-      - configure
-      - get_addons
-      check_mode: no
-
-    - name: Let Kodi run for a bit
-      wait_for:
-        timeout: "{{ kodi_start_seconds | default(10) | int }}"
-      when: 'kodi_start is success'
-      tags:
-      - configure
-      - get_addons
-
-  - name: Store Kodi PID
-    set_fact:
-      kodi_pid: "{{ ((kodi_start | default({})).stdout_lines | default([''])).0 }}"
-
-  - when: "(kodi_attempt_stop | bool) and ((kodi_attempt_start | bool) or ((kodi_running.rc | default(0)) == 0))"
-    block:
-    - name: Attempt to stop Kodi (SIGTERM)
-      script:
-        cmd: "stop_kodi.sh"
-        executable: "{{ kodi_check_process_executable | mandatory }}"
-      environment:
-        KODI_EXECUTABLE: "{{ kodi_executable }}"
-        KODI_SEND_EXECUTABLE: "{{ kodi_send_executable }}"
-        KODI_SEND_HOST: "{{ kodi_send_host }}"
-        KODI_SEND_PORT: "{{ kodi_send_port }}"
-        KODI_PID: "{{ kodi_pid }}"
-        KODI_KILL_SIGNAL: TERM
-      changed_when: False
-      tags:
-      - configure
-      check_mode: no
-
-    - name: Check if Kodi is running after killing with SIGTERM
-      shell:
-        cmd: "{{ kodi_check_process_cmd | mandatory }}"
-        executable: "{{ kodi_check_process_executable | mandatory }}"
-      register: kodi_running
-      ignore_errors: True
-      retries: "{{ kodi_stop_seconds | int }}"
-      delay: 1
-      until: "(kodi_running.rc | default(0)) != 0"
-      tags:
-      - configure
-      check_mode: no
-
-    - name: Attempt to stop Kodi (SIGHUP)
-      script:
-        cmd: "stop_kodi.sh"
-        executable: "{{ kodi_check_process_executable | mandatory }}"
-      environment:
-        KODI_EXECUTABLE: "{{ kodi_executable }}"
-        KODI_SEND_EXECUTABLE: "{{ kodi_send_executable }}"
-        KODI_SEND_HOST: "{{ kodi_send_host }}"
-        KODI_SEND_PORT: "{{ kodi_send_port }}"
-        KODI_PID: "{{ kodi_pid }}"
-        KODI_KILL_SIGNAL: HUP
-      when: "(kodi_running.rc | default(0)) == 0"
-      changed_when: False
-      tags:
-      - configure
-      check_mode: no
-
-    - name: Check if Kodi is running after killing with SIGHUP
-      shell:
-        cmd: "{{ kodi_check_process_cmd | mandatory }}"
-        executable: "{{ kodi_check_process_executable | mandatory }}"
-      register: kodi_running
-      ignore_errors: True
-      retries: "{{ kodi_stop_seconds | int }}"
-      delay: 1
-      until: "(kodi_running.rc | default(0)) != 0"
-      tags:
-      - configure
-      check_mode: no
-
-  - name: Stop playbook execution
-    fail:
-      msg: "Stop Kodi prior to executing this playbook"
-    when: "(kodi_running.rc | default(0)) == 0"
-    tags:
-    - configure
+- import_tasks: stop_kodi.yml
+  when: "kodi_stop_done is not defined"
+  tags:
+  - get_addons
 
 - name: 'Import Kodi fact tasks'
   import_tasks: 'facts.yml'
@@ -338,9 +197,39 @@
   tags:
   - get_addons
 
+# Let Kodi itself create its add-on database (or migrate an older one), and
+# learn which schema version it uses, before `get_kodi_addon.py` writes to it.
+# See `files/kodi_addon_db.py`.
+- name: Let Kodi set up its add-on database
+  script:
+    cmd: >-
+      kodi_addon_db.py
+      --kodi {{ (kodi_executable ~ ' --standalone') | quote }}
+      --data-dir {{ kodi_data_dir | quote }}
+      --timeout {{ kodi_addon_db_timeout | int }}
+    executable: "{{ ansible_facts.python.executable }}"
+  become_user: "{{ kodi_user }}"
+  become: True
+  register: kodi_addon_db_result
+  changed_when: "(kodi_addon_db_result.stdout | default('{}', true) | from_json).created | default(false)"
+  when: "kodi_attempt_start | bool"
+  tags:
+  - get_addons
+
+- name: Record Kodi's add-on database schema version
+  set_fact:
+    kodi_addon_db_schema: "{{ (kodi_addon_db_result.stdout | from_json).schema }}"
+  when: "kodi_addon_db_result is not skipped"
+  tags:
+  - get_addons
+
 - name: Get Kodi addons
   script:
-    cmd: "get_kodi_addon.py --kodi-version {{ kodi_version | quote }} install {{ kodi_addons | map('quote') | join(' ') }}"
+    cmd: >-
+      get_kodi_addon.py
+      --kodi-version {{ kodi_version | quote }}
+      {{ ('--database-version ' ~ (kodi_addon_db_schema | int)) if kodi_addon_db_schema is defined else '' }}
+      install {{ kodi_addons | map('quote') | join(' ') }}
     # Use a known python interpreter rather than relying on (say) `/usr/bin/env python`.
     executable: "{{ ansible_facts.python.executable }}"
   become_user: "{{ kodi_user }}"
@@ -470,10 +359,20 @@
   when: 'kodi_copy_feeds | default(True) | bool'
   tags: transfer_feeds
 
-- name: Start Kodi via service
+# Restart the service stopped by `stop_kodi.yml`, once per tag for the same
+# reason; starting an already-started service changes nothing.
+- name: Start Kodi via service (configure)
   service:
     name: "{{ kodi_service | default(omit) }}"
     state: started
   when: "kodi_service_enabled | bool"
   tags:
   - configure
+
+- name: Start Kodi via service (get_addons)
+  service:
+    name: "{{ kodi_service | default(omit) }}"
+    state: started
+  when: "kodi_service_enabled | bool"
+  tags:
+  - get_addons
