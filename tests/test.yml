@@ -38,7 +38,7 @@
   roles:
     - role: "{{ playbook_dir | dirname }}"
       vars:
-        kodi_attempt_stop: True
+        kodi_attempt_start: True
         kodi_groups:
           - audio
           - video

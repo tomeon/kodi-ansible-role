@@ -138,17 +138,10 @@
       kodi_service: "{{ kodi_systemd_service }}"
       kodi_service_enabled: "{{ kodi_systemd_service_enabled }}"
 
-- name: "Issue warning about `kodi_attempt_start` deprecation"
-  debug:
-    msg: >-
-      `kodi_attempt_start` is deprecated and no longer starts Kodi: the role now
-      starts Kodi briefly by itself to set up the add-on database (see
-      `kodi_addon_db_setup`).  To have the role stop a running Kodi, set
-      `kodi_attempt_stop`.
-  when: "kodi_attempt_start is defined"
-
 # Changing Kodi's configuration or add-ons while Kodi is running is not
-# supported, so make sure it is stopped before we continue.
+# supported, and the add-on database setup below must not run alongside
+# another Kodi, so make sure it is stopped before we continue, whichever of
+# these tags is selected.
 - name: Stop Kodi via service
   service:
     name: "{{ kodi_service | default(omit) }}"
@@ -156,6 +149,7 @@
   when: "kodi_service_enabled | bool"
   tags:
   - configure
+  - get_addons
 
 - when: "not (kodi_service_enabled | bool)"
   block:
@@ -167,6 +161,7 @@
       msg: "Please define the variables 'kodi_check_process_cmd' and 'kodi_check_process_executable'."
     tags:
     - configure
+    - get_addons
 
   # Each check registers its own result, and `kodi_is_running` records the
   # latest one that actually ran: a skipped task overwrites its registered
@@ -180,6 +175,7 @@
     failed_when: False
     tags:
     - configure
+    - get_addons
     check_mode: no
 
   - name: Record whether Kodi is running
@@ -187,6 +183,7 @@
       kodi_is_running: "{{ kodi_running_check.rc == 0 }}"
     tags:
     - configure
+    - get_addons
 
   - when: "(kodi_attempt_stop | bool) and (kodi_is_running | bool)"
     block:
@@ -204,6 +201,7 @@
       changed_when: False
       tags:
       - configure
+      - get_addons
       check_mode: no
 
     - name: Check if Kodi is running after killing with SIGTERM
@@ -218,6 +216,7 @@
       until: "kodi_running_after_term.rc != 0"
       tags:
       - configure
+      - get_addons
       check_mode: no
 
     - name: Record whether Kodi is running after SIGTERM
@@ -225,6 +224,7 @@
         kodi_is_running: "{{ kodi_running_after_term.rc == 0 }}"
       tags:
       - configure
+      - get_addons
 
     - name: Attempt to stop Kodi (SIGHUP)
       script:
@@ -241,6 +241,7 @@
       changed_when: False
       tags:
       - configure
+      - get_addons
       check_mode: no
 
     - name: Check if Kodi is running after killing with SIGHUP
@@ -256,6 +257,7 @@
       until: "kodi_running_after_hup.rc != 0"
       tags:
       - configure
+      - get_addons
       check_mode: no
 
     - name: Record whether Kodi is running after SIGHUP
@@ -264,6 +266,7 @@
       when: "kodi_running_after_hup is not skipped"
       tags:
       - configure
+      - get_addons
 
   - name: Stop playbook execution
     fail:
@@ -271,6 +274,7 @@
     when: "kodi_is_running | bool"
     tags:
     - configure
+    - get_addons
 
 - name: 'Import Kodi fact tasks'
   import_tasks: 'facts.yml'
@@ -332,7 +336,7 @@
   become: True
   register: kodi_addon_db_result
   changed_when: "(kodi_addon_db_result.stdout | default('{}', true) | from_json).created | default(false)"
-  when: "kodi_addon_db_setup | bool"
+  when: "kodi_attempt_start | bool"
   tags:
   - get_addons
 

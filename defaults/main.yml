@@ -43,20 +43,21 @@ kodi_send_executable: kodi-send
 kodi_send_host: localhost
 kodi_send_port: 9777
 
+# Whether to start Kodi briefly, before installing add-ons, so that Kodi itself
+# creates its add-on database (or migrates an older one) and reports which
+# schema version it uses (see `files/kodi_addon_db.py`).  When disabled,
+# `get_kodi_addon.py` falls back to its built-in Kodi version -> schema map and
+# creates the database itself.
+kodi_attempt_start: False
+
 # Whether to attempt to stop the Kodi process if it is running.  If this is
-# false and Kodi is running, the role stops with an error.  (Follows the
-# deprecated `kodi_attempt_start`, if that is set.)
-kodi_attempt_stop: "{{ kodi_attempt_start | default(False) }}"
+# false and Kodi is running, the role stops with an error.
+kodi_attempt_stop: "{{ kodi_attempt_start }}"
 
 # Number of seconds to wait before attempting to stop an active Kodi process
 # when `kodi_attempt_stop` is enabled.
 kodi_stop_seconds: 30
 
-# Whether to start Kodi briefly before installing add-ons, so that Kodi itself
-# creates its add-on database (or migrates an older one) and reports which
-# schema version it uses.  When disabled, `get_kodi_addon.py` falls back to its
-# built-in Kodi version -> schema map and creates the database itself.
-kodi_addon_db_setup: True
-
-# Maximum number of seconds each of those Kodi runs may take.
+# Maximum number of seconds each Kodi run started for `kodi_attempt_start` may
+# take.
 kodi_addon_db_timeout: 120

@@ -17,21 +17,22 @@ This file lists all notable changes to this project.
 - Add the new `kodi_service` variable for managing the Kodi service,
   emphasizing that this role supports both system and non-systemd service
   managers (#8).
-- `kodi_addon_db_setup` (default: on): before installing add-ons, start Kodi
-  briefly so that Kodi itself creates its add-on database, or migrates an
-  older one, and reports its schema version (`files/kodi_addon_db.py`).
-  `kodi_addon_db_timeout` bounds each run.
 - `get_kodi_addon.py check-database`, which compares an add-on database
   created by Kodi with the script's built-in schemas and Kodi version → schema
   map.  The test playbook runs it after applying the role.
 
 ### Changed
 
-- The role no longer starts Kodi and waits `kodi_start_seconds` so that Kodi
-  can set up its add-on database; `kodi_addon_db_setup` does this instead, and
-  stops as soon as the database is ready.  `kodi_attempt_start` is deprecated
-  (it only supplies the default for `kodi_attempt_stop`), and
-  `kodi_start_seconds` is no longer used.
+- `kodi_attempt_start` no longer starts Kodi and waits `kodi_start_seconds` for
+  it to set up its add-on database.  It now runs Kodi briefly, first on an empty
+  temporary data directory and then on `kodi_data_dir`, so that Kodi itself
+  creates (or migrates) its add-on database and reports the schema version;
+  Kodi is stopped as soon as the database is ready (`files/kodi_addon_db.py`).
+  `kodi_addon_db_timeout` bounds each run; `kodi_start_seconds` is no longer
+  used.
+- Kodi is now checked for, and stopped (or the play stopped), under the
+  `get_addons` tag as well as `configure`, so that add-ons are never installed
+  alongside a running Kodi.
 - `get_kodi_addon.py` uses the schema version Kodi reports
   (`--database-version`), keeping its built-in schemas and map as a backstop;
   it warns when they disagree with Kodi.
